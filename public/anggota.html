@@ -1,133 +1,164 @@
-<!-- public/anggota.html -->
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Anggota Dashboard</title>
+  <title>Anggota Dashboard (Load All)</title>
   <style>
-    body {
-      margin: 0;
-      font-family: Segoe UI;
-      background: #fff7ec;
-    }
-    .header {
-      background: #f39c12;
-      color: white;
-      padding: 20px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .card {
-      margin: 30px;
-      background: white;
-      padding: 20px;
-      border-radius: 10px;
-      box-shadow: 0 5px 20px rgba(0,0,0,.1);
-    }
-    .loading {
-      display: none;
-      margin: 15px 0;
-    }
-    .spinner {
-      width: 20px;
-      height: 20px;
-      border: 3px solid #ccc;
-      border-top: 3px solid #f39c12;
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-      display: inline-block;
-      margin-right: 8px;
-    }
-    @keyframes spin {
-      100% { transform: rotate(360deg); }
-    }
-    ul {
-      list-style: none;
-      padding: 0;
-    }
-    li {
-      padding: 10px 0;
-      border-bottom: 1px solid #eee;
-    }
-    li:last-child {
-      border-bottom: none;
-    }
-    button {
-      padding: 10px 16px;
-      background: #f39c12;
-      color: white;
-      border: none;
-      border-radius: 6px;
-      cursor: pointer;
-    }
-    button:hover {
-      opacity: 0.9;
-    }
+    body { margin: 0; font-family: Segoe UI; background: #fff7ec; }
+    .header { background: #f39c12; color: white; padding: 20px; display: flex; justify-content: space-between; align-items: center; }
+    .card { margin: 30px; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 5px 20px rgba(0,0,0,.1); }
+    
+    /* Table Styling (Sama dengan Admin untuk konsistensi visual) */
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+    th, td { padding: 12px; border-bottom: 1px solid #eee; text-align: left; }
+    th { background: #e67e22; color: white; cursor: pointer; position: relative; } /* Warna Oranye untuk Anggota */
+    th:hover { background: #d35400; }
+    
+    /* Indikator Sort */
+    th::after { content: '↕'; position: absolute; right: 8px; opacity: 0.5; }
+    th.asc::after { content: '↑'; opacity: 1; }
+    th.desc::after { content: '↓'; opacity: 1; }
+
+    .controls { margin-bottom: 15px; }
+    #searchInput { padding: 10px; border: 1px solid #ddd; border-radius: 4px; width: 300px; }
+    
+    .loading { display: none; text-align: center; padding: 20px; font-weight: bold; color: #f39c12; }
+    .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; color: white; background: #95a5a6; }
+    .badge-fiksi { background: #3498db; }
+    .badge-sains { background: #2ecc71; }
   </style>
 </head>
 <body>
 
 <div class="header">
   <h2>🎓 Anggota</h2>
-  <button onclick="logout()">🔁 Ganti User</button>
+  <button onclick="logout()" style="background:transparent; border:1px solid white; color:white; padding:5px 10px; cursor:pointer;">🔁 Logout</button>
 </div>
 
 <div class="card">
-  <h3>📚 Daftar Buku (Semua Data Dimuat)</h3>
-  <button onclick="load()">Tampilkan Buku</button>
-
-  <div id="loading" class="loading">
-    <span class="spinner"></span> Memuat semua buku...
+  <h3>📚 Daftar Buku (Load All Data)</h3>
+  <p style="color: #666; font-size: 0.9em;">*Halaman ini memuat seluruh database sekaligus. Search & Sort dilakukan di browser.</p>
+  
+  <div class="controls">
+    <input type="text" id="searchInput" placeholder="🔍 Cari judul, pengarang, atau ISBN (Client-side)..." />
   </div>
 
-  <ul id="list"></ul>
+  <div id="loading" class="loading">⏳ Mengunduh seluruh data buku...</div>
+
+  <table id="dataTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable('id')">ID</th>
+        <th onclick="sortTable('judul')">Judul Buku</th>
+        <th onclick="sortTable('pengarang')">Pengarang</th>
+        <th onclick="sortTable('penerbit')">Penerbit</th>
+        <th onclick="sortTable('tahun')">Tahun</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  
+  <div id="countInfo" style="margin-top: 10px; color: #777;"></div>
 </div>
 
 <script>
-  if (localStorage.getItem('role') !== 'anggota') {
-    location.href = '/login.html';
+  // Cek Auth
+  if (localStorage.getItem('role') !== 'anggota') location.href = '/login.html';
+
+  let allBooks = []; // Menyimpan SEMUA data di RAM client
+  let sortDir = 1;   // 1: Ascending, -1: Descending
+
+  // Elemen DOM
+  const elements = {
+    tbody: document.getElementById('tbody'),
+    loading: document.getElementById('loading'),
+    search: document.getElementById('searchInput'),
+    info: document.getElementById('countInfo')
+  };
+
+  // 1. Fetch All Data (Sekali saja saat load)
+  async function loadAllData() {
+    elements.loading.style.display = 'block';
+    elements.tbody.innerHTML = '';
+
+    try {
+      const res = await fetch('/buku/all', {
+        headers: { 'x-role': 'anggota' }
+      });
+      
+      if (!res.ok) throw new Error('Gagal mengambil data');
+      
+      // Di sini beban jaringan terjadi (Network Latency)
+      allBooks = await res.json(); 
+      
+      renderTable(allBooks);
+      elements.loading.style.display = 'none';
+    } catch (err) {
+      elements.tbody.innerHTML = `<tr><td colspan="5" style="color:red; text-align:center">Error: ${err.message}</td></tr>`;
+    }
   }
+
+  // 2. Render Table (Beban DOM terjadi di sini)
+  function renderTable(data) {
+    // Jika data ada 5.000, loop ini akan membuat browser 'freeze' sesaat
+    const html = data.map(b => `
+      <tr>
+        <td>#${b.id_buku}</td>
+        <td><strong>${b.judul}</strong><br><small style="color:#777">ISBN: ${b.isbn}</small></td>
+        <td>${b.pengarang}</td>
+        <td>${b.penerbit}</td>
+        <td>${b.tahun_terbit}</td>
+      </tr>
+    `).join('');
+    
+    elements.tbody.innerHTML = html;
+    elements.info.innerText = `Menampilkan ${data.length} buku.`;
+  }
+
+  // 3. Client-Side Search (Filter array lokal)
+  elements.search.addEventListener('keyup', (e) => {
+    const term = e.target.value.toLowerCase();
+    const filtered = allBooks.filter(b => 
+      b.judul.toLowerCase().includes(term) || 
+      b.pengarang.toLowerCase().includes(term) ||
+      b.isbn.includes(term)
+    );
+    renderTable(filtered);
+  });
+
+  // 4. Client-Side Sort (Sort array lokal)
+  window.sortTable = (key) => {
+    sortDir *= -1; // Toggle asc/desc
+    
+    // Mapping key ke field database jika beda
+    const fieldMap = { 'id': 'id_buku', 'tahun': 'tahun_terbit' };
+    const field = fieldMap[key] || key;
+
+    allBooks.sort((a, b) => {
+      let valA = a[field];
+      let valB = b[field];
+      
+      if (typeof valA === 'string') valA = valA.toLowerCase();
+      if (typeof valB === 'string') valB = valB.toLowerCase();
+
+      if (valA < valB) return -1 * sortDir;
+      if (valA > valB) return 1 * sortDir;
+      return 0;
+    });
+
+    renderTable(allBooks);
+    
+    // Update visual header (opsional)
+    document.querySelectorAll('th').forEach(th => th.classList.remove('asc', 'desc'));
+    event.target.classList.add(sortDir === 1 ? 'asc' : 'desc');
+  };
 
   function logout() {
     localStorage.clear();
     location.href = '/login.html';
   }
 
-  async function load() {
-    const loading = document.getElementById('loading');
-    const list = document.getElementById('list');
-    
-    loading.style.display = 'block';
-    list.innerHTML = '';
-
-    try {
-      const res = await fetch('/buku/all', {
-        headers: { 'x-role': 'anggota' }
-      });
-
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-      const data = await res.json();
-
-      if (data.length === 0) {
-        list.innerHTML = '<li>Tidak ada buku tersedia.</li>';
-      } else {
-        data.forEach(b => {
-          const tahun = b.tahun ? `(${b.tahun})` : '';
-          list.innerHTML += `
-            <li>
-              <strong>${b.judul}</strong><br>
-              <small>Oleh: ${b.pengarang || '–'} • ISBN: ${b.isbn || '–'} ${tahun}</small>
-            </li>`;
-        });
-      }
-    } catch (err) {
-      console.error(err);
-      list.innerHTML = '<li style="color:red;">Gagal memuat daftar buku.</li>';
-    }
-
-    loading.style.display = 'none';
-  }
+  // Jalankan saat load
+  loadAllData();
 </script>
 </body>
 </html>
